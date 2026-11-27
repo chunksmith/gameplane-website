@@ -1,0 +1,100 @@
+---
+title: "Private Maven repository"
+description: "Publish Paper plugin jars from your own machine to the Gameplane Maven repository and let panel builds read it automatically."
+section: develop
+group: component-guides
+order: 4
+icon: package
+eyebrow: "PUBLISH"
+readTime: "8 MIN"
+covers: ["Reposilite", "Tokens", "Publishing"]
+---
+
+import DocsCallout from "../../components/docs/DocsCallout.astro";
+
+Every Gameplane install can run a private Maven repository, Reposilite, with two private repositories: `releases` and `snapshots`. Repository builds read from it automatically. You can also publish your own jars to it from your computer, the same way you would use a remote `~/.m2`.
+
+<DocsCallout icon="lock" title="The repository is private. Every read and publish needs a token.">
+  Panel builds use a read-only token that the chart creates. You need a personal token with write access to publish.
+</DocsCallout>
+
+## Get a personal token
+
+An administrator creates your publish token in Reposilite, using the management token.
+
+1. Open Reposilite from Settings, then Integrations, then Maven repository, using **Open Reposilite**.
+2. Sign in with the management token. It is stored in the Secret `gameplane-maven-admin`, under the `token` key, in the release namespace:
+
+```sh
+kubectl get secret gameplane-maven-admin -n <release-namespace> -o jsonpath='{.data.token}' | base64 -d
+```
+
+3. Create a token for the publisher with write access to `/releases` (and `/snapshots` if you publish snapshots). Reposilite shows a user name and a token. Give both to the publisher and nothing else.
+
+The management token can administer the repository. Keep it to administrators.
+
+## Configure Maven
+
+Add a server entry to `~/.m2/settings.xml`. The `id` must match the repository id used in the publish command.
+
+```xml
+<settings>
+  <servers>
+    <server>
+      <id>gameplane</id>
+      <username>YOUR_USER_NAME</username>
+      <password>YOUR_TOKEN</password>
+    </server>
+  </servers>
+</settings>
+```
+
+## Publish with Maven
+
+Run `deploy` with the repository URL from the Maven card. The URL is shown on Settings, then Integrations, then Maven repository.
+
+```sh
+mvn deploy -DaltDeploymentRepository=gameplane::https://<host>/releases
+```
+
+## Publish with Gradle
+
+Add the `maven-publish` plugin and a repository block to `build.gradle.kts`. Keep the credentials out of the build file and put them in `~/.gradle/gradle.properties`.
+
+```kotlin
+plugins {
+    java
+    `maven-publish`
+}
+
+publishing {
+    publications {
+        create<MavenPublication>("maven") {
+            from(components["java"])
+        }
+    }
+    repositories {
+        maven {
+            name = "gameplane"
+            url = uri("https://<host>/releases")
+            credentials {
+                username = providers.gradleProperty("gameplaneUser").orNull
+                password = providers.gradleProperty("gameplaneToken").orNull
+            }
+        }
+    }
+}
+```
+
+```properties
+gameplaneUser=YOUR_USER_NAME
+gameplaneToken=YOUR_TOKEN
+```
+
+Then run `gradle publish`.
+
+## Panel builds
+
+You do not need to configure anything for panel builds. Each build gets the read token and a Maven `settings.xml` or Gradle init script that point at the repository, so dependencies on your own published jars resolve.
+
+Each repository publishes its build output by default. Turn this off per repository under Settings, then Build. A failed publish does not fail the build, and a repository's `releases` allow redeploying the same version, so every build of an unchanged version publishes again.
